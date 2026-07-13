@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+  <meta name="theme-color" content="#08080f"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="GymTracker"/>
+  <link rel="apple-touch-icon" href="https://fav.farm/💪"/>
+  <title>GymTracker 💪</title>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+    body{background:#08080f;overscroll-behavior:none;}
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button{opacity:1;}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script type="text/babel" data-presets="react">
+import { useState, useEffect } from "react";
+
+// ─── Storage ─────────────────────────────────────────────────────────────────
+const SK = "gymTracker_v4";
+const load = () => { try { const r = localStorage.getItem(SK); return r ? JSON.parse(r) : null; } catch { return null; } };
+const save = (d) => { try { localStorage.setItem(SK, JSON.stringify(d)); } catch {} };
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+const DEFAULT_EXERCISES = {
+  Peito:["Supino Plano","Supino Inclinado","Crucifixo","Press Arnold","Dips"],
+  Costas:["Puxada Frontal","Remada Curvada","Remada Unilateral","Pull-Up","Face Pull"],
+  "Pernas 1":["Agachamento","Leg Press","Cadeira Extensora","Leg Curl","Panturrilha"],
+  "Pernas 2":["Agachamento Búlgaro","Stiff","Afundo","Hip Thrust","Abdutor"],
+};
+const DEFAULT_WORKOUT_NAMES = ["Peito","Costas","Pernas 1","Pernas 2"];
+const DAY_SHORT = ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
+const MONTHS = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+
+const newProfile = (name="O Meu Perfil") => ({
+  id: Date.now().toString(),
+  name,
+  workouts:{}, nutrition:{},
+  exerciseNames: JSON.parse(JSON.stringify(DEFAULT_EXERCISES)),
+  workoutTypeNames: [...DEFAULT_WORKOUT_NAMES],
+  bmr:1800, weight:80, calGoal:3400,
+});
+
+// ─── Colours ──────────────────────────────────────────────────────────────────
+const C = {
+  bg:"#08080f",
+  surface:"#10111c",
+  card:"#161826",
+  border:"#252840",
+  // vivid accents
+  blue:"#3b82f6",
+  blueBright:"#60a5fa",
+  purple:"#8b5cf6",
+  purpleBright:"#a78bfa",
+  pink:"#ec4899",
+  green:"#10b981",
+  greenBright:"#34d399",
+  yellow:"#f59e0b",
+  orange:"#f97316",
+  red:"#ef4444",
+  teal:"#06b6d4",
+  text:"#e2e8f8",
+  muted:"#7c86a8",
+  white:"#ffffff",
+  // gradients as strings
+  gBlue:"linear-gradient(135deg,#3b82f6,#8b5cf6)",
+  gGreen:"linear-gradient(135deg,#10b981,#06b6d4)",
+  gOrange:"linear-gradient(135deg,#f97316,#ec4899)",
+  gPurple:"linear-gradient(135deg,#8b5cf6,#ec4899)",
+  gCard:"linear-gradient(145deg,#161826,#1e2038)",
+};
+
+// Profile avatar colours cycle
+const AVATAR_GRADS = [
+  "linear-gradient(135deg,#3b82f6,#8b5cf6)",
+  "linear-gradient(135deg,#10b981,#06b6d4)",
+  "linear-gradient(135deg,#f97316,#ec4899)",
+  "linear-gradient(135deg,#8b5cf6,#ec4899)",
+  "linear-gradient(135deg,#f59e0b,#ef4444)",
+];
+
+const s = {
+  page:{ minHeight:"100vh", background:C.bg, color:C.text, fontFamily:"'Inter',system-ui,sans-serif", paddingBottom:90 },
+  card:{ background:C.gCard, border:`1px solid ${C.border}`, borderRadius:18, padding:16 },
+  btn:(bg=C.gBlue,col=C.white)=>({ background:bg, color:col, border:"none", borderRadius:13, padding:"12px 20px", fontWeight:700, fontSize:14, cursor:"pointer", display:"block" }),
+  inp:{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:11, color:C.text, padding:"10px 13px", fontSize:14, width:"100%", outline:"none", boxSizing:"border-box" },
+  lbl:{ fontSize:10, fontWeight:700, letterSpacing:1.2, color:C.muted, textTransform:"uppercase" },
+  tag:(col,bg)=>({ background:bg||(col+"28"), color:col, borderRadius:8, padding:"3px 10px", fontSize:12, fontWeight:700 }),
+  pill:(grad)=>({ background:grad, color:C.white, borderRadius:10, padding:"4px 12px", fontSize:12, fontWeight:700 }),
+};
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function todayStr(){ return new Date().toISOString().split("T")[0]; }
+function calcPerf(exercises,prev){
+  if(!prev||!prev.length) return 70;
+  let imp=0,tot=0;
+  for(let i=0;i<Math.min(exercises.length,prev.length);i++){
+    const v=exercises[i].sets.reduce((a,s)=>a+(parseFloat(s.reps)||0)*(parseFloat(s.weight)||0),0);
+    const p=prev[i].sets.reduce((a,s)=>a+(s.reps||0)*(s.weight||0),0);
+    if(p===0&&v>0)imp++; else if(v>=p&&p>0)imp++;
+    tot++;
+  }
+  return tot?Math.round(50+(imp/tot)*50):70;
+}
+function weightProj(nutrition,bmr,w0){
+  const dates=Object.keys(nutrition).sort();
+  if(!dates.length) return null;
+  let total=0;
+  dates.forEach(d=>{ total+=(nutrition[d]?.calories||0)-bmr; });
+  const kg=total/7700;
+  return { kgChange:kg.toFixed(2), projected:(w0+kg).toFixed(1), avgSurplus:Math.round(total/dates.length), weekly:((total/dates.length*7)/7700).toFixed(2), days:dates.length };
+}
+async function genTip(type,exercises){
+  const s2=exercises.map(e=>`${e.name}:${e.sets.map((x,i)=>`S${i+1}${x.reps}r@${x.weight}kg`).join(",")}`).join("|");
+  try{
+    const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:200,messages:[{role:"user",content:`Personal trainer hipertrofia. Treino ${type}: ${s2}. 2-3 dicas curtas (máx 90 palavras) sobre carga/reps/descanso. Português PT. Direto e motivador.`}]})});
+    const d=await r.json(); return d.content?.[0]?.text||"Bom treino!";
+  }catch{ return "Bom treino! Supera os números anteriores."; }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// SPLASH
+// ════════════════════════════════════════════════════════════════════════════
+function Splash({onStart}){
+  return(
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:32,position:"relative",overflow:"hidden"}}>
+      {/* decorative blobs */}
+      <div style={{position:"absolute",top:-80,right:-80,width:260,height:260,borderRadius:"50%",background:"radial-gradient(circle,#3b82f620,transparent 70%)"}}/>
+      <div style={{position:"absolute",bottom:-60,left:-60,width:220,height:220,borderRadius:"50%",background:"radial-gradient(circle,#8b5cf620,transparent 70%)"}}/>
+
+      <div style={{fontSize:80,marginBottom:4,filter:"drop-shadow(0 0 24px #3b82f6aa)"}}>💪</div>
+      <div style={{fontSize:40,fontWeight:900,color:C.white,letterSpacing:-1,marginBottom:4}}>GymTracker</div>
+      <div style={{fontSize:14,color:C.muted,marginBottom:36,textAlign:"center"}}>O teu companheiro de treino diário</div>
+
+      <div style={{...s.card,width:"100%",maxWidth:320,marginBottom:32,borderColor:C.border}}>
+        {[["📅","Calendário de treinos"],["🏋️","Séries, sets e pesos"],["🥗","Registo calórico"],["💡","Dicas de IA pós-treino"],["⚖️","Previsão de peso corporal"]].map(([ic,txt])=>(
+          <div key={txt} style={{display:"flex",gap:12,alignItems:"center",marginBottom:10}}>
+            <span style={{fontSize:18}}>{ic}</span>
+            <span style={{fontSize:13,color:C.text}}>{txt}</span>
+          </div>
+        ))}
+      </div>
+
+      <button onClick={onStart} style={{...s.btn(),width:"100%",maxWidth:320,padding:"17px",fontSize:17,borderRadius:16,textAlign:"center",boxShadow:"0 0 32px #3b82f666"}}>
+        Começar 🚀
+      </button>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// PROFILE SELECT (with edit/delete)
+// ════════════════════════════════════════════════════════════════════════════
+function ProfileSelect({appState,onSelect,onAdd,onDelete,onRename}){
+  const [newName,setNewName]=useState("");
+  const [adding,setAdding]=useState(false);
+  const [editing,setEditing]=useState(null); // profileId
+  const [editName,setEditName]=useState("");
+  const [confirmDel,setConfirmDel]=useState(null);
+
+  const handleAdd=()=>{ if(!newName.trim()) return; onAdd(newName.trim()); setNewName(""); setAdding(false); };
+  const startEdit=(p,e)=>{ e.stopPropagation(); setEditing(p.id); setEditName(p.name); };
+  const saveEdit=()=>{ if(editName.trim()) onRename(editing,editName.trim()); setEditing(null); };
+  const startDel=(id,e)=>{ e.stopPropagation(); setConfirmDel(id); };
+
+  return(
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24,position:"relative",overflow:"hidden"}}>
+      <div style={{position:"absolute",top:-60,left:-60,width:200,height:200,borderRadius:"50%",background:"radial-gradient(circle,#8b5cf618,transparent 70%)"}}/>
+      <div style={{fontSize:44,marginBottom:6}}>👤</div>
+      <div style={{fontSize:26,fontWeight:900,color:C.white,marginBottom:4}}>Quem está a treinar?</div>
+      <div style={{fontSize:13,color:C.muted,marginBottom:24}}>Seleciona ou gere o teu perfil</div>
+
+      <div style={{width:"100%",maxWidth:360,display:"flex",flexDirection:"column",gap:10,marginBottom:16}}>
+        {appState.profiles.map((p,idx)=>(
+          <div key={p.id}>
+            {editing===p.id?(
+              <div style={{...s.card,display:"flex",gap:8,alignItems:"center"}}>
+                <input autoFocus value={editName} onChange={e=>setEditName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&saveEdit()} style={{...s.inp,flex:1}}/>
+                <button onClick={saveEdit} style={{...s.btn(C.gGreen),padding:"9px 14px",borderRadius:10,flexShrink:0}}>✓</button>
+                <button onClick={()=>setEditing(null)} style={{...s.btn(C.surface,C.muted),padding:"9px 14px",borderRadius:10,border:`1px solid ${C.border}`,flexShrink:0}}>✕</button>
+              </div>
+            ):(
+              <div style={{...s.card,display:"flex",alignItems:"center",gap:12,cursor:"pointer",border:`1px solid ${C.border}`}} onClick={()=>onSelect(p.id)}>
+                <div style={{width:46,height:46,borderRadius:"50%",background:AVATAR_GRADS[idx%AVATAR_GRADS.length],display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0,boxShadow:"0 0 14px #3b82f644"}}>
+                  {p.name.charAt(0).toUpperCase()}
+                </div>
+                <div style={{flex:1}}>
+                  <div style={{fontWeight:700,fontSize:15,color:C.white}}>{p.name}</div>
+                  <div style={{fontSize:12,color:C.muted}}>{Object.keys(p.workouts).length} treinos · {p.weight||"—"} kg</div>
+                </div>
+                <button onClick={e=>startEdit(p,e)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:8,padding:"5px 9px",color:C.muted,cursor:"pointer",fontSize:13}}>✏️</button>
+                {appState.profiles.length>1&&(
+                  <button onClick={e=>startDel(p.id,e)} style={{background:"none",border:`1px solid #ef444433`,borderRadius:8,padding:"5px 9px",color:C.red,cursor:"pointer",fontSize:13}}>🗑️</button>
+                )}
+                <span style={{color:C.muted,fontSize:18}}>›</span>
+              </div>
+            )}
+
+            {confirmDel===p.id&&(
+              <div style={{...s.card,background:"#1a0d10",border:`1px solid ${C.red}44`,marginTop:6,padding:14}}>
+                <div style={{fontSize:13,color:C.text,marginBottom:10}}>Apagar "{p.name}"? Esta ação não pode ser desfeita.</div>
+                <div style={{display:"flex",gap:8}}>
+                  <button onClick={()=>{onDelete(p.id);setConfirmDel(null);}} style={{...s.btn("linear-gradient(135deg,#ef4444,#dc2626)"),flex:1,padding:"9px",textAlign:"center",fontSize:13}}>Apagar</button>
+                  <button onClick={()=>setConfirmDel(null)} style={{...s.btn(C.surface,C.muted),flex:1,padding:"9px",border:`1px solid ${C.border}`,textAlign:"center",fontSize:13}}>Cancelar</button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {adding?(
+        <div style={{...s.card,width:"100%",maxWidth:360}}>
+          <div style={{...s.lbl,marginBottom:8}}>Nome do novo perfil</div>
+          <input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="Ex: João, Maria…" style={{...s.inp,marginBottom:12}} onKeyDown={e=>e.key==="Enter"&&handleAdd()} autoFocus/>
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={handleAdd} style={{...s.btn(),flex:1,textAlign:"center",padding:"10px"}}>Criar</button>
+            <button onClick={()=>setAdding(false)} style={{...s.btn(C.surface,C.muted),flex:1,border:`1px solid ${C.border}`,textAlign:"center",padding:"10px"}}>Cancelar</button>
+          </div>
+        </div>
+      ):(
+        <button onClick={()=>setAdding(true)} style={{...s.btn(C.surface,C.muted),width:"100%",maxWidth:360,border:`1px dashed ${C.border}`,textAlign:"center",padding:"13px"}}>
+          + Adicionar novo perfil
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// BOTTOM NAV
+// ════════════════════════════════════════════════════════════════════════════
+function Nav({page,setPage,onSwitch}){
+  const tabs=[{id:"progress",lbl:"Progresso",ic:"📈"},{id:"calendar",lbl:"Calendário",ic:"📅"},{id:"settings",lbl:"Perfil",ic:"⚙️"}];
+  return(
+    <div style={{position:"fixed",bottom:0,left:0,right:0,background:C.surface,borderTop:`1px solid ${C.border}`,display:"flex",zIndex:100,backdropFilter:"blur(10px)"}}>
+      {tabs.map(t=>(
+        <button key={t.id} onClick={()=>t.id==="settings"?onSwitch():setPage(t.id)} style={{flex:1,padding:"11px 0",background:"none",border:"none",color:page===t.id?C.blueBright:C.muted,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:1,fontSize:20,transition:"color .15s"}}>
+          <span style={{filter:page===t.id?"drop-shadow(0 0 6px #60a5fa)":"none"}}>{t.ic}</span>
+          <span style={{fontSize:10,fontWeight:700}}>{t.lbl}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// CALENDAR
+// ════════════════════════════════════════════════════════════════════════════
+function CalendarPage({profile,onPickDate}){
+  const now=new Date();
+  const [yr,setYr]=useState(now.getFullYear());
+  const [mo,setMo]=useState(now.getMonth());
+  const today=todayStr();
+  const firstDow=new Date(yr,mo,1).getDay();
+  const dim=new Date(yr,mo+1,0).getDate();
+  const offset=(firstDow+6)%7;
+  const cells=[...Array(offset).fill(null),...Array.from({length:dim},(_,i)=>i+1)];
+  const prev=()=>{ if(mo===0){setMo(11);setYr(y=>y-1);}else setMo(m=>m-1);};
+  const next=()=>{ if(mo===11){setMo(0);setYr(y=>y+1);}else setMo(m=>m+1);};
+
+  return(
+    <div style={{padding:"22px 16px 0"}}>
+      <div style={{fontWeight:900,fontSize:24,color:C.white,marginBottom:2}}>Calendário</div>
+      <div style={{fontSize:13,color:C.muted,marginBottom:18}}>Carrega num dia para registar</div>
+
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+        <button onClick={prev} style={{background:C.card,border:`1px solid ${C.border}`,color:C.text,borderRadius:11,padding:"8px 16px",cursor:"pointer",fontWeight:700,fontSize:16}}>‹</button>
+        <div style={{fontWeight:800,fontSize:16,color:C.white}}>{MONTHS[mo]} {yr}</div>
+        <button onClick={next} style={{background:C.card,border:`1px solid ${C.border}`,color:C.text,borderRadius:11,padding:"8px 16px",cursor:"pointer",fontWeight:700,fontSize:16}}>›</button>
+      </div>
+
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:4}}>
+        {["S","T","Q","Q","S","S","D"].map((d,i)=><div key={i} style={{textAlign:"center",fontSize:10,fontWeight:700,color:C.muted,padding:"3px 0"}}>{d}</div>)}
+      </div>
+
+      <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3}}>
+        {cells.map((day,i)=>{
+          if(!day) return <div key={i}/>;
+          const ds=`${yr}-${String(mo+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+          const hasW=!!profile.workouts[ds];
+          const hasN=!!profile.nutrition[ds];
+          const isT=ds===today;
+          const past=ds<today;
+          return(
+            <button key={i} onClick={()=>onPickDate(ds)} style={{
+              aspectRatio:"1",
+              background:isT?C.gBlue:hasW?"linear-gradient(135deg,#1e3a6e,#1e2844)":C.card,
+              border:`1px solid ${isT?C.blue:hasW?C.blue+"66":C.border}`,
+              borderRadius:11,cursor:"pointer",display:"flex",flexDirection:"column",
+              alignItems:"center",justifyContent:"center",gap:1,
+              opacity:past&&!hasW&&!isT?0.4:1,
+              boxShadow:isT?"0 0 12px #3b82f655":"none",
+            }}>
+              <span style={{fontSize:13,fontWeight:isT?900:600,color:C.white}}>{day}</span>
+              <div style={{display:"flex",gap:2}}>
+                {hasW&&<span style={{width:4,height:4,borderRadius:"50%",background:C.greenBright,display:"block"}}/>}
+                {hasN&&<span style={{width:4,height:4,borderRadius:"50%",background:C.yellow,display:"block"}}/>}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{display:"flex",gap:16,marginTop:14,justifyContent:"center"}}>
+        {[[C.greenBright,"Treino"],[C.yellow,"Alimentação"]].map(([col,lbl])=>(
+          <div key={lbl} style={{display:"flex",alignItems:"center",gap:5,fontSize:12,color:C.muted}}>
+            <span style={{width:8,height:8,borderRadius:"50%",background:col,display:"block"}}/>
+            {lbl}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// DAY PAGE
+// ════════════════════════════════════════════════════════════════════════════
+function DayPage({dateStr,profile,onBack,onSave}){
+  const [sec,setSec]=useState(null);
+  const dow=new Date(dateStr).getDay();
+  const [d,m,y]=[dateStr.slice(8),dateStr.slice(5,7),dateStr.slice(0,4)];
+  return(
+    <div style={{padding:"20px 16px 0"}}>
+      <button onClick={onBack} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:14,marginBottom:14,padding:0}}>← Voltar</button>
+      <div style={{fontWeight:900,fontSize:22,color:C.white,marginBottom:2}}>{DAY_SHORT[dow]}, {d}/{m}/{y}</div>
+      <div style={{fontSize:13,color:C.muted,marginBottom:22}}>O que queres registar?</div>
+      {!sec&&(
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          {[{id:"workout",icon:"🏋️",title:"Treino do Dia",sub:"Exercícios, séries e pesos",grad:C.gBlue},{id:"nutrition",icon:"🥗",title:"Alimentação",sub:"Calorias e peso do dia",grad:C.gGreen}].map(x=>(
+            <button key={x.id} onClick={()=>setSec(x.id)} style={{...s.card,cursor:"pointer",display:"flex",alignItems:"center",gap:14,border:`1px solid ${C.border}`,width:"100%",textAlign:"left",padding:"18px 16px"}}>
+              <div style={{width:48,height:48,borderRadius:14,background:x.grad,display:"flex",alignItems:"center",justifyContent:"center",fontSize:24,flexShrink:0,boxShadow:`0 0 16px ${x.grad.includes("6")?"#3b82f644":"#10b98144"}`}}>
+                {x.icon}
+              </div>
+              <div><div style={{fontWeight:700,fontSize:16,color:C.white}}>{x.title}</div><div style={{fontSize:13,color:C.muted}}>{x.sub}</div></div>
+              <span style={{marginLeft:"auto",color:C.muted,fontSize:20}}>›</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {sec==="workout"&&<WorkoutSec dateStr={dateStr} profile={profile} onBack={()=>setSec(null)} onSave={onSave}/>}
+      {sec==="nutrition"&&<NutriSec dateStr={dateStr} profile={profile} onBack={()=>setSec(null)} onSave={onSave}/>}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// WORKOUT SECTION
+// ════════════════════════════════════════════════════════════════════════════
+function WorkoutSec({dateStr,profile,onBack,onSave}){
+  const types=profile.workoutTypeNames||DEFAULT_WORKOUT_NAMES;
+  const [chosen,setChosen]=useState(null);
+  const [exs,setExs]=useState([]);
+  const [saving,setSaving]=useState(false);
+  const [tip,setTip]=useState("");
+  const [done,setDone]=useState(false);
+
+  const lastSess=(type)=>{
+    const dates=Object.keys(profile.workouts).sort().reverse();
+    for(const d of dates) if(profile.workouts[d].type===type&&d!==dateStr) return profile.workouts[d].exercises;
+    return null;
+  };
+
+  const pick=(type)=>{
+    setChosen(type);
+    const names=profile.exerciseNames[type]||DEFAULT_EXERCISES[type]||[];
+    const last=lastSess(type);
+    setExs(names.map((n,i)=>({
+      name:n, editingName:false,
+      sets:last&&last[i]?last[i].sets.map(s=>({reps:"",weight:"",pr:s.reps,pw:s.weight})):[{reps:"",weight:"",pr:0,pw:0}],
+    })));
+  };
+
+  const setName=(ei,v)=>setExs(p=>p.map((e,i)=>i===ei?{...e,name:v}:e));
+  const togEdit=(ei)=>setExs(p=>p.map((e,i)=>i===ei?{...e,editingName:!e.editingName}:e));
+  const updS=(ei,si,f,v)=>setExs(p=>p.map((e,i)=>i===ei?{...e,sets:e.sets.map((s,j)=>j===si?{...s,[f]:v}:s)}:e));
+  const addS=(ei)=>setExs(p=>p.map((e,i)=>i===ei?{...e,sets:[...e.sets,{reps:"",weight:"",pr:0,pw:0}]}:e));
+  const rmS=(ei,si)=>setExs(p=>p.map((e,i)=>i===ei?{...e,sets:e.sets.filter((_,j)=>j!==si)}:e));
+  const addEx=()=>setExs(p=>[...p,{name:`Exercício ${p.length+1}`,editingName:true,sets:[{reps:"",weight:"",pr:0,pw:0}]}]);
+
+  const handleSave=async()=>{
+    setSaving(true);
+    const updNames={...profile.exerciseNames,[chosen]:exs.map(e=>e.name)};
+    const final=exs.map(e=>({name:e.name,sets:e.sets.map(s=>({reps:parseFloat(s.reps)||0,weight:parseFloat(s.weight)||0}))}));
+    const last=lastSess(chosen);
+    const perf=calcPerf(final,last);
+    const t=await genTip(chosen,final);
+    setTip(t);
+    onSave({exerciseNames:updNames,workout:{type:chosen,exercises:final,performance:perf,tip:t},date:dateStr});
+    setSaving(false); setDone(true);
+  };
+
+  if(done) return(
+    <div style={{marginTop:8}}>
+      <button onClick={onBack} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:14,marginBottom:14,padding:0}}>← Voltar</button>
+      <div style={{...s.card,textAlign:"center",marginBottom:14,border:"1px solid #10b98133",background:"linear-gradient(145deg,#0d2018,#0f2820)"}}>
+        <div style={{fontSize:52,marginBottom:6}}>🎉</div>
+        <div style={{fontWeight:900,fontSize:19,color:C.white,marginBottom:4}}>Treino guardado!</div>
+        <div style={{color:C.muted,fontSize:13}}>Sessão de {chosen}</div>
+      </div>
+      {tip&&<div style={{...s.card,background:"linear-gradient(145deg,#0d1a35,#101e3a)",border:"1px solid #3b82f644"}}>
+        <div style={{...s.pill(C.gBlue),display:"inline-block",marginBottom:10}}>💡 Dica do Coach</div>
+        <div style={{fontSize:14,lineHeight:1.65,color:C.text}}>{tip}</div>
+      </div>}
+    </div>
+  );
+
+  if(!chosen) return(
+    <div style={{marginTop:8}}>
+      <button onClick={onBack} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:14,marginBottom:14,padding:0}}>← Voltar</button>
+      <div style={{fontWeight:800,fontSize:17,color:C.white,marginBottom:14}}>Escolhe o treino</div>
+      <div style={{display:"flex",flexDirection:"column",gap:10}}>
+        {types.map((t,i)=>{
+          const names=profile.exerciseNames[t]||DEFAULT_EXERCISES[t]||[];
+          const grads=[C.gBlue,C.gGreen,C.gOrange,C.gPurple];
+          return(
+            <button key={t} onClick={()=>pick(t)} style={{...s.card,cursor:"pointer",display:"flex",alignItems:"center",gap:14,border:`1px solid ${C.border}`,width:"100%",textAlign:"left",padding:"16px"}}>
+              <div style={{width:42,height:42,borderRadius:12,background:grads[i%4],display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>
+                {["🫁","🔙","🦵","🦵"][i]||"🏋️"}
+              </div>
+              <div><div style={{fontWeight:700,fontSize:15,color:C.white}}>{t}</div><div style={{fontSize:12,color:C.muted}}>{names.slice(0,3).join(", ")}…</div></div>
+              <span style={{marginLeft:"auto",color:C.muted,fontSize:20}}>›</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return(
+    <div style={{marginTop:8}}>
+      <button onClick={()=>setChosen(null)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:14,marginBottom:14,padding:0}}>← Voltar</button>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+        <div style={{fontWeight:900,fontSize:19,color:C.white}}>{chosen}</div>
+        <span style={s.pill(C.gBlue)}>Novo treino</span>
+      </div>
+      {exs.map((ex,ei)=>(
+        <div key={ei} style={{...s.card,marginBottom:12}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:11}}>
+            {ex.editingName
+              ?<input autoFocus value={ex.name} onChange={e=>setName(ei,e.target.value)} onBlur={()=>togEdit(ei)} style={{...s.inp,fontWeight:700,fontSize:14,color:C.blueBright,flex:1}}/>
+              :<div style={{fontWeight:700,fontSize:14,color:C.blueBright,flex:1}}>{ex.name}</div>}
+            <button onClick={()=>togEdit(ei)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:8,padding:"4px 10px",color:C.muted,fontSize:12,cursor:"pointer"}}>
+              {ex.editingName?"✓":"✏️"}
+            </button>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"22px 1fr 1fr 1fr 1fr 22px",gap:3,marginBottom:5}}>
+            {["#","Ant.R","Ant.kg","Reps","kg",""].map((h,i)=><div key={i} style={{...s.lbl,textAlign:"center"}}>{h}</div>)}
+          </div>
+          {ex.sets.map((ss,si)=>(
+            <div key={si} style={{display:"grid",gridTemplateColumns:"22px 1fr 1fr 1fr 1fr 22px",gap:3,marginBottom:4,alignItems:"center"}}>
+              <div style={{fontSize:11,color:C.muted,fontWeight:700,textAlign:"center"}}>{si+1}</div>
+              <div style={{background:C.surface,borderRadius:7,padding:"6px 2px",textAlign:"center",fontSize:12,color:C.muted}}>{ss.pr||"—"}</div>
+              <div style={{background:C.surface,borderRadius:7,padding:"6px 2px",textAlign:"center",fontSize:12,color:C.muted}}>{ss.pw||"—"}</div>
+              <input type="number" placeholder="0" value={ss.reps} onChange={e=>updS(ei,si,"reps",e.target.value)} style={{...s.inp,textAlign:"center",padding:"6px 2px",fontSize:12}}/>
+              <input type="number" placeholder="0" value={ss.weight} onChange={e=>updS(ei,si,"weight",e.target.value)} style={{...s.inp,textAlign:"center",padding:"6px 2px",fontSize:12}}/>
+              {ex.sets.length>1?<button onClick={()=>rmS(ei,si)} style={{background:"none",border:"none",color:C.red,fontSize:16,cursor:"pointer",padding:0,textAlign:"center"}}>×</button>:<div/>}
+            </div>
+          ))}
+          <button onClick={()=>addS(ei)} style={{...s.btn(C.surface,C.muted),width:"100%",marginTop:5,fontSize:12,padding:"7px",border:`1px dashed ${C.border}`,textAlign:"center"}}>+ Set</button>
+        </div>
+      ))}
+      <button onClick={addEx} style={{...s.btn(C.surface,C.muted),width:"100%",marginBottom:12,border:`1px dashed ${C.border}`,textAlign:"center"}}>+ Exercício</button>
+      <button onClick={handleSave} disabled={saving} style={{...s.btn(),width:"100%",padding:"14px",fontSize:15,opacity:saving?0.6:1,textAlign:"center",boxShadow:"0 0 20px #3b82f644"}}>
+        {saving?"A guardar e a gerar dicas…":"💾 Guardar Treino"}
+      </button>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// NUTRITION SECTION — with weight entry
+// ════════════════════════════════════════════════════════════════════════════
+function NutriSec({dateStr,profile,onBack,onSave}){
+  const ex=profile.nutrition[dateStr]||{};
+  const [cal,setCal]=useState(ex.calories||"");
+  const [wt,setWt]=useState(ex.weight||profile.weight||"");
+  const [saved,setSaved]=useState(false);
+  const goal=profile.calGoal||3400;
+  const bmr=profile.bmr||1800;
+  const pct=cal?Math.round((parseFloat(cal)/goal)*100):0;
+  const barCol=pct>=95?C.greenBright:pct>=70?C.yellow:C.red;
+  const surplus=cal?parseFloat(cal)-bmr:0;
+
+  const handleSave=()=>{
+    onSave({nutrition:{date:dateStr,calories:parseFloat(cal)||0,goal,weight:parseFloat(wt)||null}});
+    // Also update profile weight if entered
+    if(wt) onSave({profileWeight:parseFloat(wt)});
+    setSaved(true);
+  };
+
+  return(
+    <div style={{marginTop:8}}>
+      <button onClick={onBack} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:14,marginBottom:14,padding:0}}>← Voltar</button>
+      <div style={{fontWeight:900,fontSize:19,color:C.white,marginBottom:18}}>Alimentação</div>
+
+      <div style={{...s.card,marginBottom:12}}>
+        <div style={{display:"flex",justifyContent:"space-between",marginBottom:13}}>
+          <span style={{fontWeight:600,fontSize:14}}>Objetivo diário</span>
+          <span style={{...s.pill(C.gGreen)}}>{goal.toLocaleString()} kcal</span>
+        </div>
+
+        <div style={{marginBottom:14}}>
+          <div style={{...s.lbl,marginBottom:6}}>Calorias ingeridas</div>
+          <input type="number" placeholder="Ex: 2850" value={cal} onChange={e=>setCal(e.target.value)} style={{...s.inp,fontSize:20,padding:"13px 14px",fontWeight:800}}/>
+        </div>
+
+        <div>
+          <div style={{...s.lbl,marginBottom:6}}>Peso hoje (kg)</div>
+          <input type="number" placeholder={`Ex: ${profile.weight||80}`} value={wt} onChange={e=>setWt(e.target.value)} style={{...s.inp,fontSize:18,padding:"11px 14px",fontWeight:700}}/>
+          <div style={{fontSize:11,color:C.muted,marginTop:4}}>Regista o teu peso para melhorar a previsão corporal</div>
+        </div>
+
+        {cal&&(<>
+          <div style={{marginTop:14}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:5}}>
+              <span style={{fontSize:13,color:C.muted}}>Objetivo de calorias</span>
+              <span style={{fontSize:13,fontWeight:700,color:barCol}}>{pct}%</span>
+            </div>
+            <div style={{background:C.border,borderRadius:8,height:8}}>
+              <div style={{background:pct>=95?C.gGreen:pct>=70?"linear-gradient(90deg,#f59e0b,#f97316)":"linear-gradient(90deg,#ef4444,#ec4899)",height:8,borderRadius:8,width:`${Math.min(pct,100)}%`,transition:"width .3s"}}/>
+            </div>
+            <div style={{fontSize:12,color:C.muted,marginTop:5}}>
+              {pct<90?`Faltam ${goal-parseFloat(cal)} kcal`:pct>105?`Excedeste em ${parseFloat(cal)-goal} kcal`:"✅ Objetivo atingido!"}
+            </div>
+          </div>
+          <div style={{marginTop:12,padding:"10px 12px",background:surplus>0?"#0d2018":"#1a0d10",borderRadius:10,border:`1px solid ${surplus>0?C.green+"44":C.red+"44"}`}}>
+            <div style={{fontSize:13,color:surplus>0?C.greenBright:C.red,fontWeight:700}}>
+              {surplus>0?`+${Math.round(surplus)} kcal excedente`:`${Math.round(surplus)} kcal em défice`}
+            </div>
+            <div style={{fontSize:11,color:C.muted,marginTop:2}}>TMB: {bmr} kcal · {surplus>0?"Excedente":"Défice"} de {Math.abs(Math.round(surplus))} kcal</div>
+          </div>
+        </>)}
+      </div>
+
+      <button onClick={handleSave} style={{...s.btn(C.gGreen),width:"100%",padding:"14px",fontSize:15,textAlign:"center",boxShadow:"0 0 20px #10b98144"}}>
+        {saved?"✅ Guardado!":"💾 Guardar"}
+      </button>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// PROGRESS PAGE
+// ════════════════════════════════════════════════════════════════════════════
+function ProgressPage({profile}){
+  const {workouts,nutrition}=profile;
+  const allD=Object.keys(workouts).sort().reverse();
+  const total=allD.length;
+  const avgP=total?Math.round(allD.reduce((a,d)=>a+(workouts[d].performance||0),0)/total):0;
+  const types=profile.workoutTypeNames||DEFAULT_WORKOUT_NAMES;
+  const byT={};
+  types.forEach(t=>{byT[t]=[];});
+  allD.forEach(d=>{const w=workouts[d];if(byT[w.type])byT[w.type].push(w);});
+
+  // Use most recent weigh-in from nutrition entries
+  const nutDates=Object.keys(nutrition).sort().reverse();
+  const latestWeight=nutDates.reduce((acc,d)=>{
+    const w=nutrition[d]?.weight; return w&&!acc?w:acc;
+  },null)||profile.weight||80;
+  const proj=weightProj(nutrition,profile.bmr||1800,latestWeight);
+
+  const perfColor=(p)=>p>=80?C.greenBright:p>=50?C.yellow:C.red;
+  const grads=[C.gBlue,C.gGreen,C.gOrange,C.gPurple];
+
+  return(
+    <div style={{padding:"22px 16px 0"}}>
+      <div style={{fontWeight:900,fontSize:24,color:C.white,marginBottom:2}}>Progresso</div>
+      <div style={{fontSize:13,color:C.muted,marginBottom:18}}>Jornada de {profile.name}</div>
+
+      {/* summary */}
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+        {[{lbl:"Treinos",val:total,ic:"🏋️",grad:C.gBlue},{lbl:"Performance",val:`${avgP}%`,ic:"⚡",grad:C.gGreen}].map(c=>(
+          <div key={c.lbl} style={{...s.card,textAlign:"center",border:`1px solid ${C.border}`}}>
+            <div style={{fontSize:30}}>{c.ic}</div>
+            <div style={{fontSize:26,fontWeight:900,color:C.white}}>{c.val}</div>
+            <div style={{fontSize:11,color:C.muted}}>{c.lbl}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* weight projection */}
+      {proj?(
+        <div style={{...s.card,marginBottom:14,border:`1px solid ${parseFloat(proj.kgChange)>=0?C.green+"55":C.red+"44"}`,background:parseFloat(proj.kgChange)>=0?"linear-gradient(145deg,#0a1f15,#0d2a1a)":"linear-gradient(145deg,#1a0d10,#200f14)"}}>
+          <div style={{fontWeight:800,fontSize:15,color:C.white,marginBottom:12}}>⚖️ Previsão de Peso</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:12}}>
+            {[{lbl:"Peso atual",val:`${latestWeight} kg`,col:C.text},{lbl:"Peso projetado",val:`${proj.projected} kg`,col:parseFloat(proj.kgChange)>=0?C.greenBright:C.red}].map(x=>(
+              <div key={x.lbl} style={{background:C.surface,borderRadius:11,padding:"10px",textAlign:"center"}}>
+                <div style={{fontSize:11,color:C.muted,marginBottom:3}}>{x.lbl}</div>
+                <div style={{fontSize:20,fontWeight:900,color:x.col}}>{x.val}</div>
+              </div>
+            ))}
+          </div>
+          {[
+            ["Variação total",`${parseFloat(proj.kgChange)>=0?"+":""}${proj.kgChange} kg`,parseFloat(proj.kgChange)>=0?C.greenBright:C.red],
+            ["Variação semanal",`${parseFloat(proj.weekly)>=0?"+":""}${proj.weekly} kg/sem`,parseFloat(proj.weekly)>=0?C.greenBright:C.red],
+            ["Média diária vs TMB",`${proj.avgSurplus>=0?"+":""}${proj.avgSurplus} kcal`,proj.avgSurplus>=0?C.greenBright:C.red],
+          ].map(([lbl,val,col])=>(
+            <div key={lbl} style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+              <span style={{fontSize:13,color:C.muted}}>{lbl}</span>
+              <span style={{fontSize:13,fontWeight:700,color:col}}>{val}</span>
+            </div>
+          ))}
+          <div style={{fontSize:11,color:C.muted,marginTop:6,lineHeight:1.5}}>ℹ️ {proj.days} dias de registo · TMB: {profile.bmr||1800} kcal · 1 kg ≈ 7700 kcal</div>
+        </div>
+      ):(
+        <div style={{...s.card,marginBottom:14,textAlign:"center",padding:20}}>
+          <div style={{fontSize:30,marginBottom:6}}>⚖️</div>
+          <div style={{fontSize:13,color:C.muted}}>Regista calorias para ver a previsão de peso</div>
+        </div>
+      )}
+
+      {/* per-type bars */}
+      <div style={{...s.card,marginBottom:14}}>
+        <div style={{fontWeight:800,fontSize:14,color:C.white,marginBottom:13}}>Performance por Grupo Muscular</div>
+        {types.map((t,i)=>{
+          const entries=byT[t]||[];
+          const avg=entries.length?Math.round(entries.reduce((a,e)=>a+(e.performance||0),0)/entries.length):0;
+          return(
+            <div key={t} style={{marginBottom:12}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+                <span style={{fontSize:13,fontWeight:600}}>{t}</span>
+                <span style={{fontSize:13,fontWeight:700,color:C.blueBright}}>{avg}% <span style={{color:C.muted,fontWeight:400}}>({entries.length}×)</span></span>
+              </div>
+              <div style={{background:C.border,borderRadius:6,height:8}}>
+                <div style={{background:grads[i%4],height:8,borderRadius:6,width:`${avg}%`,transition:"width .4s",boxShadow:avg>0?`0 0 8px ${["#3b82f6","#10b981","#f97316","#8b5cf6"][i%4]}88`:"none"}}/>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* history */}
+      <div style={{fontWeight:800,fontSize:16,color:C.white,marginBottom:12}}>Histórico</div>
+      {allD.length===0&&<div style={{...s.card,textAlign:"center",color:C.muted,padding:32}}>Sem treinos ainda.<br/>Abre o Calendário e começa! 💪</div>}
+      {allD.map(date=>{
+        const w=workouts[date]; const n=nutrition[date];
+        const typeIdx=types.indexOf(w.type);
+        return(
+          <div key={date} style={{...s.card,marginBottom:12,borderLeft:`3px solid ${["#3b82f6","#10b981","#f97316","#8b5cf6"][typeIdx%4]||C.blue}`}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+              <div style={{display:"flex",gap:8,alignItems:"center"}}>
+                <span style={s.pill(grads[typeIdx%4]||C.gBlue)}>{w.type}</span>
+                <span style={{fontSize:12,color:C.muted}}>{date}</span>
+              </div>
+              <span style={{fontWeight:800,fontSize:15,color:perfColor(w.performance||0)}}>{w.performance||0}%</span>
+            </div>
+            {w.exercises&&w.exercises.map((ex,i)=>(
+              <div key={i} style={{marginBottom:6}}>
+                <div style={{fontSize:12,fontWeight:700,color:C.blueBright,marginBottom:2}}>{ex.name}</div>
+                <div style={{display:"flex",flexWrap:"wrap",gap:4}}>
+                  {ex.sets.map((ss,j)=>(
+                    <span key={j} style={{fontSize:11,color:C.muted,background:C.surface,borderRadius:6,padding:"2px 8px"}}>S{j+1}: {ss.reps}r×{ss.weight}kg</span>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {n&&(
+              <div style={{marginTop:8,paddingTop:8,borderTop:`1px solid ${C.border}`,fontSize:12,display:"flex",gap:12}}>
+                <span style={{color:C.muted}}>🍽️ <span style={{fontWeight:700,color:n.calories>=(n.goal||3400)?C.greenBright:C.yellow}}>{n.calories}/{n.goal} kcal</span></span>
+                {n.weight&&<span style={{color:C.muted}}>⚖️ <span style={{fontWeight:700,color:C.text}}>{n.weight} kg</span></span>}
+              </div>
+            )}
+            {w.tip&&(
+              <div style={{marginTop:10,background:"linear-gradient(145deg,#0d1a35,#101e3a)",borderRadius:11,padding:"10px 12px",border:"1px solid #3b82f633"}}>
+                <div style={{fontSize:11,color:C.blueBright,fontWeight:700,marginBottom:4}}>💡 Dica do Coach</div>
+                <div style={{fontSize:12,color:C.text,lineHeight:1.55}}>{w.tip}</div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// SETTINGS PAGE — workout type names editor + profile data
+// ════════════════════════════════════════════════════════════════════════════
+function SettingsPage({profile,onSave,onSwitch}){
+  const [bmr,setBmr]=useState(profile.bmr||1800);
+  const [weight,setWeight]=useState(profile.weight||80);
+  const [calGoal,setCalGoal]=useState(profile.calGoal||3400);
+  const [name,setName]=useState(profile.name);
+  const [wkNames,setWkNames]=useState([...(profile.workoutTypeNames||DEFAULT_WORKOUT_NAMES)]);
+  const [saved,setSaved]=useState(false);
+  const [editWk,setEditWk]=useState(null);
+
+  const handleSave=()=>{
+    onSave({name,bmr:parseFloat(bmr)||1800,weight:parseFloat(weight)||80,calGoal:parseFloat(calGoal)||3400,workoutTypeNames:wkNames});
+    setSaved(true); setTimeout(()=>setSaved(false),2000);
+  };
+
+  const renameWk=(i,v)=>{ const n=[...wkNames]; n[i]=v; setWkNames(n); };
+
+  return(
+    <div style={{padding:"22px 16px 0"}}>
+      <div style={{fontWeight:900,fontSize:24,color:C.white,marginBottom:2}}>Perfil & Config.</div>
+      <div style={{fontSize:13,color:C.muted,marginBottom:18}}>{profile.name}</div>
+
+      {/* Personal data */}
+      <div style={{...s.card,marginBottom:12}}>
+        <div style={{fontWeight:800,fontSize:14,color:C.white,marginBottom:13}}>👤 Dados Pessoais</div>
+        {[
+          {lbl:"Nome",val:name,set:setName,type:"text",ph:"O teu nome"},
+          {lbl:"Peso atual (kg)",val:weight,set:setWeight,type:"number",ph:"80"},
+          {lbl:"Taxa Metabólica Basal (kcal/dia)",val:bmr,set:setBmr,type:"number",ph:"1800"},
+          {lbl:"Objetivo calórico diário (kcal)",val:calGoal,set:setCalGoal,type:"number",ph:"3400"},
+        ].map(f=>(
+          <div key={f.lbl} style={{marginBottom:13}}>
+            <div style={{...s.lbl,marginBottom:5}}>{f.lbl}</div>
+            <input type={f.type} placeholder={f.ph} value={f.val} onChange={e=>f.set(e.target.value)} style={s.inp}/>
+          </div>
+        ))}
+      </div>
+
+      {/* Workout type name editor */}
+      <div style={{...s.card,marginBottom:12}}>
+        <div style={{fontWeight:800,fontSize:14,color:C.white,marginBottom:4}}>🏋️ Nomes dos Treinos</div>
+        <div style={{fontSize:12,color:C.muted,marginBottom:12}}>Edita os nomes das 4 categorias de treino</div>
+        {wkNames.map((t,i)=>{
+          const grads=[C.gBlue,C.gGreen,C.gOrange,C.gPurple];
+          return(
+            <div key={i} style={{display:"flex",alignItems:"center",gap:8,marginBottom:9}}>
+              <div style={{width:32,height:32,borderRadius:9,background:grads[i%4],display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,flexShrink:0}}>
+                {["🫁","🔙","🦵","🦵"][i]}
+              </div>
+              {editWk===i
+                ?<input autoFocus value={t} onChange={e=>renameWk(i,e.target.value)} onBlur={()=>setEditWk(null)} style={{...s.inp,flex:1,fontWeight:700}}/>
+                :<div style={{flex:1,fontWeight:600,color:C.text}}>{t}</div>
+              }
+              <button onClick={()=>setEditWk(editWk===i?null:i)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:8,padding:"4px 9px",color:C.muted,fontSize:12,cursor:"pointer"}}>
+                {editWk===i?"✓":"✏️"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <button onClick={handleSave} style={{...s.btn(saved?C.gGreen:C.gBlue),width:"100%",textAlign:"center",padding:"14px",marginBottom:10,boxShadow:`0 0 20px ${saved?"#10b98144":"#3b82f644"}`}}>
+        {saved?"✅ Guardado!":"💾 Guardar Alterações"}
+      </button>
+      <button onClick={onSwitch} style={{...s.btn(C.surface,C.muted),width:"100%",border:`1px solid ${C.border}`,textAlign:"center",padding:"13px"}}>
+        👤 Mudar de perfil
+      </button>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// APP ROOT
+// ════════════════════════════════════════════════════════════════════════════
+export default function App(){
+  const [appState,setAppState]=useState(()=>{
+    const loaded=load();
+    if(!loaded) return{profiles:[newProfile()],activeProfileId:null};
+    if(!loaded.profiles){
+      const p=newProfile();
+      p.workouts=loaded.workouts||{}; p.nutrition=loaded.nutrition||{};
+      p.exerciseNames=loaded.exerciseNames||JSON.parse(JSON.stringify(DEFAULT_EXERCISES));
+      return{profiles:[p],activeProfileId:null};
+    }
+    // Ensure workoutTypeNames on every profile
+    loaded.profiles=loaded.profiles.map(p=>({...p,workoutTypeNames:p.workoutTypeNames||[...DEFAULT_WORKOUT_NAMES]}));
+    return loaded;
+  });
+  const [screen,setScreen]=useState("splash");
+  const [page,setPage]=useState("calendar");
+  const [selDate,setSelDate]=useState(null);
+
+  useEffect(()=>{save(appState);},[appState]);
+
+  const active=appState.profiles.find(p=>p.id===appState.activeProfileId)||appState.profiles[0];
+
+  const updActive=(changes)=>setAppState(prev=>({...prev,profiles:prev.profiles.map(p=>p.id===active.id?{...p,...changes}:p)}));
+
+  const handleDaySave=(payload)=>{
+    if(payload.workout) updActive({workouts:{...active.workouts,[payload.date]:payload.workout},exerciseNames:payload.exerciseNames||active.exerciseNames});
+    if(payload.nutrition){
+      const nd=payload.nutrition;
+      updActive({nutrition:{...active.nutrition,[nd.date]:{calories:nd.calories,goal:nd.goal,weight:nd.weight||null}}});
+    }
+    if(payload.profileWeight) updActive({weight:payload.profileWeight});
+  };
+
+  const addProfile=(name)=>{ const p=newProfile(name); setAppState(prev=>({...prev,profiles:[...prev.profiles,p]})); };
+  const delProfile=(id)=>setAppState(prev=>({...prev,profiles:prev.profiles.filter(p=>p.id!==id),activeProfileId:prev.activeProfileId===id?null:prev.activeProfileId}));
+  const renameProfile=(id,name)=>setAppState(prev=>({...prev,profiles:prev.profiles.map(p=>p.id===id?{...p,name}:p)}));
+  const selProfile=(id)=>{ setAppState(prev=>({...prev,activeProfileId:id})); setScreen("main"); setPage("calendar"); setSelDate(null); };
+  const switchProfile=()=>{ setScreen("profileSelect"); setSelDate(null); };
+
+  if(screen==="splash") return <Splash onStart={()=>setScreen("profileSelect")}/>;
+  if(screen==="profileSelect") return <ProfileSelect appState={appState} onSelect={selProfile} onAdd={addProfile} onDelete={delProfile} onRename={renameProfile}/>;
+
+  return(
+    <div style={s.page}>
+      {/* Header */}
+      <div style={{background:C.surface,borderBottom:`1px solid ${C.border}`,padding:"13px 16px",position:"sticky",top:0,zIndex:50,display:"flex",alignItems:"center",gap:10,backdropFilter:"blur(12px)"}}>
+        <span style={{fontSize:22,filter:"drop-shadow(0 0 8px #3b82f6aa)"}}>💪</span>
+        <span style={{fontWeight:900,fontSize:17,color:C.white,letterSpacing:-0.5}}>GymTracker</span>
+        <span style={{marginLeft:"auto",...s.pill(AVATAR_GRADS[(appState.profiles.findIndex(p=>p.id===active.id))%AVATAR_GRADS.length])}}>{active.name}</span>
+      </div>
+
+      {selDate
+        ?<DayPage dateStr={selDate} profile={active} onBack={()=>setSelDate(null)} onSave={handleDaySave}/>
+        :page==="calendar"?<CalendarPage profile={active} onPickDate={setSelDate}/>
+        :page==="progress"?<ProgressPage profile={active}/>
+        :<SettingsPage profile={active} onSave={updActive} onSwitch={switchProfile}/>
+      }
+
+      {!selDate&&<Nav page={page} setPage={setPage} onSwitch={switchProfile}/>}
+    </div>
+  );
+}
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(React.createElement(App));
+  </script>
+
+  <!-- PWA Service Worker -->
+  <script>
+    if('serviceWorker' in navigator){
+      const SW = `
+        const CACHE='gymtracker-v1';
+        const ASSETS=['/'];
+        self.addEventListener('install',e=>{
+          e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)));
+          self.skipWaiting();
+        });
+        self.addEventListener('activate',e=>{
+          e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));
+          self.clients.claim();
+        });
+        self.addEventListener('fetch',e=>{
+          if(e.request.url.includes('api.anthropic.com')){
+            e.respondWith(fetch(e.request));
+            return;
+          }
+          e.respondWith(
+            caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{
+              if(res.ok){
+                const clone=res.clone();
+                caches.open(CACHE).then(c=>c.put(e.request,clone));
+              }
+              return res;
+            }).catch(()=>caches.match('/')))
+          );
+        });
+      `;
+      const blob=new Blob([SW],{type:'application/javascript'});
+      const url=URL.createObjectURL(blob);
+      navigator.serviceWorker.register(url).catch(()=>{});
+    }
+  </script>
+</body>
+</html>
