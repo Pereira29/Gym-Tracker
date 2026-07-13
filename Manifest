@@ -1,0 +1,23 @@
+{
+  "name": "GymTracker",
+  "short_name": "GymTracker",
+  "description": "O teu companheiro de treino diário",
+  "theme_color": "#08080f",
+  "background_color": "#08080f",
+  "display": "standalone",
+  "orientation": "portrait",
+  "scope": "/",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "https://fav.farm/💪",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "https://fav.farm/💪",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
